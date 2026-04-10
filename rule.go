@@ -87,24 +87,18 @@ func matchPath(pattern, path string) matchScore {
 	}
 
 	score := exactMatch
-	hasParam := false
 	for i, seg := range patternSegs {
 		if seg == "*" {
 			if score > wildcardMatch {
 				score = wildcardMatch
 			}
 		} else if strings.HasPrefix(seg, ":") {
-			hasParam = true
 			if score > paramMatch {
 				score = paramMatch
 			}
 		} else if seg != pathSegs[i] {
 			return noMatch
 		}
-	}
-
-	if score == exactMatch && !hasParam {
-		return exactMatch
 	}
 	return score
 }

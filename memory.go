@@ -28,7 +28,7 @@ func NewMemoryStore() *MemoryStore {
 }
 
 // Increment increments the counter for key within window.
-func (ms *MemoryStore) Increment(key string, window time.Duration) (int64, error) {
+func (ms *MemoryStore) Increment(key string, window time.Duration) (int64, time.Time, error) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 
@@ -40,10 +40,10 @@ func (ms *MemoryStore) Increment(key string, window time.Duration) (int64, error
 			expiresAt: now.Add(window),
 		}
 		ms.entries[key] = e
-		return 1, nil
+		return 1, e.expiresAt, nil
 	}
 	e.count++
-	return e.count, nil
+	return e.count, e.expiresAt, nil
 }
 
 // Reset removes the counter for key.

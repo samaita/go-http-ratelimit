@@ -80,11 +80,13 @@ rl := ratelimit.New(ratelimit.Config{
 For multi-instance deployments, use the Redis store adapter.
 
 ```go
-import ratelimitredis "github.com/samaita/go-http-ratelimit/redis"
+import (
+    goredis "github.com/redis/go-redis/v9"
+    ratelimitredis "github.com/samaita/go-http-ratelimit/redis"
+)
 
-store := ratelimitredis.New(ratelimitredis.Config{
-    Addr: "localhost:6379",
-})
+client := goredis.NewClient(&goredis.Options{Addr: "localhost:6379"})
+store := ratelimitredis.New(client)
 
 rl := ratelimit.New(ratelimit.Config{
     Rate:   100,

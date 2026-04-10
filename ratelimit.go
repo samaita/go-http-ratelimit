@@ -39,8 +39,13 @@ func New(cfg Config) *RateLimiter {
 	if cfg.KeyFunc == nil && cfg.Window <= 0 {
 		panic("ratelimit: Window must be > 0")
 	}
-	if cfg.KeyFunc != nil && len(cfg.Rules) == 0 && cfg.DefaultWindow <= 0 {
-		panic("ratelimit: DefaultWindow must be > 0 when using KeyFunc without Rules")
+	if cfg.KeyFunc != nil && cfg.DefaultWindow <= 0 {
+		panic("ratelimit: DefaultWindow must be > 0 when using KeyFunc")
+	}
+	for i, rule := range cfg.Rules {
+		if rule.Window <= 0 {
+			panic(fmt.Sprintf("ratelimit: Rules[%d].Window must be > 0", i))
+		}
 	}
 
 	if cfg.Store == nil {
@@ -55,58 +60,33 @@ func New(cfg Config) *RateLimiter {
 // Middleware wraps next with rate limiting.
 func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var (
-			userKey string
-			rate    int
-			window  time.Duration
-			ruleKey string
-		)
-
+		var userKey string
 		if rl.cfg.KeyFunc != nil {
 			userKey = rl.cfg.KeyFunc(r)
 		}
 
-		if userKey == "" {
-			// Global mode
-			rate = rl.cfg.Rate
-			window = rl.cfg.Window
-			ruleKey = "global"
-		} else {
-			// Per-key mode: find matching rule
-			rule := findRule(rl.cfg.Rules, r)
-			if rule != nil {
-				rate = rule.Rate
-				window = rule.Window
-				ruleKey = rule.Key
-			} else {
-				rate = rl.cfg.DefaultRate
-				window = rl.cfg.DefaultWindow
-				ruleKey = "default"
-			}
+		limit := rl.resolveLimit(userKey, r)
+
+		compositeKey := "global"
+		if userKey != "" {
+			compositeKey = fmt.Sprintf("%s:%s", userKey, limit.ruleKey)
 		}
 
-		compositeKey := fmt.Sprintf("%s:%s", userKey, ruleKey)
-
-		count, err := rl.cfg.Store.Increment(compositeKey, window)
+		count, resetAt, err := rl.cfg.Store.Increment(compositeKey, limit.window)
 		if err != nil {
 			log.Printf("ratelimit: store error for key %q: %v — allowing request", compositeKey, err)
 			next.ServeHTTP(w, r)
 			return
 		}
 
-		remaining := int64(rate) - count
+		remaining := int64(limit.rate) - count
 		if remaining < 0 {
 			remaining = 0
 		}
 
-		// We need the window reset time. For simplicity we approximate it as now+window
-		// since the store manages the actual expiry. The MemoryStore sets expiresAt on
-		// first increment; we can only approximate here without exposing internal state.
-		resetAt := time.Now().Add(window).Unix()
+		setHeaders(w, limit.rate, int(remaining), resetAt.Unix())
 
-		setHeaders(w, rate, int(remaining), resetAt)
-
-		if rate <= 0 || count > int64(rate) {
+		if limit.rate <= 0 || count > int64(limit.rate) {
 			rl.cfg.ErrorHandler(w, r)
 			return
 		}
@@ -115,8 +95,8 @@ func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
 	})
 }
 
-func setHeaders(w http.ResponseWriter, limit, remaining int, reset int64) {
-	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(limit))
+func setHeaders(w http.ResponseWriter, max, remaining int, reset int64) {
+	w.Header().Set("X-RateLimit-Limit", strconv.Itoa(max))
 	w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
 	w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset, 10))
 }
